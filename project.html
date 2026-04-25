@@ -1,0 +1,857 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Map Route Planner - Graph Algorithms</title>
+    
+    <!-- 1. Load Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    
+    <!-- 2. Load React and ReactDOM (Updated CDNs for better Chrome local file support) -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/react/18.2.0/umd/react.production.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/react-dom/18.2.0/umd/react-dom.production.min.js"></script>
+    
+    <!-- 3. Load Babel -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/babel-standalone/7.23.6/babel.min.js"></script>
+
+    <!-- 4. Load Leaflet (Real Map Library) -->
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+
+    <!-- Custom Styles & Fallbacks -->
+    <style>
+        .custom-scrollbar::-webkit-scrollbar { width: 6px; }
+        .custom-scrollbar::-webkit-scrollbar-track { background: transparent; }
+        .custom-scrollbar::-webkit-scrollbar-thumb { background: #e2e8f0; border-radius: 4px; }
+        .custom-scrollbar::-webkit-scrollbar-thumb:hover { background: #cbd5e1; }
+        
+        .leaflet-container { font-family: inherit; z-index: 10; }
+        .leaflet-control-attribution { font-size: 10px; }
+        
+        @keyframes slideIn {
+            from { opacity: 0; transform: translateY(10px); }
+            to { opacity: 1; transform: translateY(0); }
+        }
+        .animate-slide-in { animation: slideIn 0.3s ease-out forwards; }
+
+        /* --- CRITICAL FALLBACK CSS --- */
+        .fallback-app { display: flex; flex-direction: column; min-height: 100vh; font-family: system-ui, -apple-system, sans-serif; }
+        .fallback-grid { display: flex; flex-direction: column; gap: 1.5rem; }
+        @media (min-width: 1024px) { .fallback-grid { flex-direction: row; } }
+        .fallback-col-1 { flex: 1; min-width: 280px; display: flex; flex-direction: column; gap: 1rem; }
+        .fallback-col-2 { flex: 2; min-width: 400px; display: flex; flex-direction: column; }
+        .fallback-panel { background: #ffffff; border: 1px solid #e2e8f0; border-radius: 1rem; padding: 1.25rem; box-shadow: 0 1px 2px 0 rgba(0, 0, 0, 0.05); margin-bottom: 1rem; }
+        .fallback-map-wrapper { height: 600px !important; min-height: 600px !important; width: 100%; border-radius: 1rem; overflow: hidden; position: relative; border: 1px solid #e2e8f0; background: #f8fafc; }
+        .fallback-input { width: 100%; padding: 0.5rem; border: 1px solid #cbd5e1; border-radius: 0.5rem; }
+        .fallback-button { padding: 0.5rem 1rem; background: #f1f5f9; border: 1px solid #cbd5e1; border-radius: 0.5rem; cursor: pointer; }
+    </style>
+</head>
+<body class="bg-slate-50 text-slate-800 fallback-app">
+    <div id="root" style="flex: 1; display: flex; flex-direction: column;"></div>
+
+    <script type="text/babel">
+        const { useState, useEffect, useRef, useMemo } = React;
+
+        // --- ICONS (Inline SVGs) ---
+        const Play = ({ size=24, className="" }) => <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={className}><polygon points="5 3 19 12 5 21 5 3"></polygon></svg>;
+        const RotateCcw = ({ size=24, className="" }) => <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={className}><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"></path><path d="M3 3v5h5"></path></svg>;
+        const MapPin = ({ size=24, className="" }) => <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={className}><path d="M20 10c0 6-8 12-8 12s-8-6-8-12a8 8 0 0 1 16 0Z"></path><circle cx="12" cy="10" r="3"></circle></svg>;
+        const Navigation = ({ size=24, className="" }) => <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={className}><polygon points="3 11 22 2 13 21 11 13 3 11"></polygon></svg>;
+        const Flag = ({ size=24, className="" }) => <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={className}><path d="M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1z"></path><line x1="4" y1="22" x2="4" y2="15"></line></svg>;
+        const AlertCircle = ({ size=24, className="" }) => <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={className}><circle cx="12" cy="12" r="10"></circle><line x1="12" x2="12" y1="8" y2="12"></line><line x1="12" x2="12.01" y1="16" y2="16"></line></svg>;
+        const Crosshair = ({ size=24, className="" }) => <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={className}><circle cx="12" cy="12" r="10"></circle><line x1="22" x2="18" y1="12" y2="12"></line><line x1="6" x2="2" y1="12" y2="12"></line><line x1="12" x2="12" y1="6" y2="2"></line><line x1="12" x2="12" y1="22" y2="18"></line></svg>;
+        const Clock = ({ size=24, className="" }) => <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={className}><circle cx="12" cy="12" r="10"></circle><polyline points="12 6 12 12 16 14"></polyline></svg>;
+        const Route = ({ size=24, className="" }) => <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={className}><circle cx="6" cy="19" r="3"></circle><path d="M9 19h8.5a3.5 3.5 0 0 0 0-7h-11a3.5 3.5 0 0 1 0-7H15"></path><circle cx="18" cy="5" r="3"></circle></svg>;
+        const Search = ({ size=24, className="" }) => <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={className}><circle cx="11" cy="11" r="8"></circle><line x1="21" x2="16.65" y1="21" y2="16.65"></line></svg>;
+        const MapIcon = ({ size=24, className="" }) => <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={className}><polygon points="3 6 9 3 15 6 21 3 21 18 15 21 9 18 3 21"></polygon><line x1="9" x2="9" y1="3" y2="21"></line><line x1="15" x2="15" y1="3" y2="21"></line></svg>;
+        const ListIcon = ({ size=24, className="" }) => <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={className}><line x1="8" x2="21" y1="6" y2="6"></line><line x1="8" x2="21" y1="12" y2="12"></line><line x1="8" x2="21" y1="18" y2="18"></line><line x1="3" x2="3.01" y1="6" y2="6"></line><line x1="3" x2="3.01" y1="12" y2="12"></line><line x1="3" x2="3.01" y1="18" y2="18"></line></svg>;
+        const TrendingUp = ({ size=24, className="" }) => <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={className}><polyline points="23 6 13.5 15.5 8.5 10.5 1 18"></polyline><polyline points="17 6 23 6 23 12"></polyline></svg>;
+        const XIcon = ({ size=24, className="" }) => <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={className}><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>;
+        const PlusIcon = ({ size=24, className="" }) => <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={className}><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>;
+        const Sparkles = ({ size=24, className="" }) => <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={className}><path d="m12 3-1.912 5.813a2 2 0 0 1-1.275 1.275L3 12l5.813 1.912a2 2 0 0 1 1.275 1.275L12 21l1.912-5.813a2 2 0 0 1 1.275-1.275L21 12l-5.813-1.912a2 2 0 0 1-1.275-1.275L12 3Z"></path><path d="M5 3v4"></path><path d="M19 17v4"></path><path d="M3 5h4"></path><path d="M17 19h4"></path></svg>;
+
+        // --- UTILS ---
+        const calculateDistance = (lat1, lon1, lat2, lon2) => {
+            const R = 6371; // Earth's radius in km
+            const dLat = (lat2 - lat1) * Math.PI / 180;
+            const dLon = (lon2 - lon1) * Math.PI / 180;
+            const a = Math.sin(dLat/2) * Math.sin(dLat/2) +
+                      Math.cos(lat1 * Math.PI / 180) * Math.cos(lat2 * Math.PI / 180) *
+                      Math.sin(dLon/2) * Math.sin(dLon/2);
+            const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1-a));
+            return R * c;
+        };
+
+        const sleep = (ms) => new Promise(resolve => setTimeout(resolve, ms));
+
+        // Nominatim Geocoding API helper
+        const geocode = async (query) => {
+            try {
+                const res = await fetch(`https://nominatim.openstreetmap.org/search?format=json&q=${encodeURIComponent(query)}`);
+                const data = await res.json();
+                if (data && data.length > 0) {
+                    const shortName = data[0].display_name.split(',')[0];
+                    return { lat: parseFloat(data[0].lat), lng: parseFloat(data[0].lon), name: shortName };
+                }
+                return null;
+            } catch (err) {
+                console.error("Geocoding error:", err);
+                return null;
+            }
+        };
+
+        // OSRM Public API for Real Road Routing with Retry/Backoff to prevent getting blocked
+        const fetchRealRoute = async (startNode, endNode) => {
+            const retries = 3;
+            // Fixed precision to 6 decimal places to ensure clean URL encoding
+            const url = `https://router.project-osrm.org/route/v1/driving/${startNode.lng.toFixed(6)},${startNode.lat.toFixed(6)};${endNode.lng.toFixed(6)},${endNode.lat.toFixed(6)}?overview=full&geometries=geojson`;
+            
+            for (let i = 0; i < retries; i++) {
+                try {
+                    const res = await fetch(url);
+                    if (!res.ok) throw new Error("OSRM API Status: " + res.status);
+                    
+                    const data = await res.json();
+                    if (data.code === 'Ok' && data.routes && data.routes.length > 0) {
+                        const route = data.routes[0];
+                        // GeoJSON coordinates are [lng, lat], Leaflet polyline needs [lat, lng]
+                        const coordinates = route.geometry.coordinates.map(coord => [coord[1], coord[0]]);
+                        return {
+                            coordinates,
+                            distance: route.distance / 1000, // converts meters to km
+                            duration: route.duration // seconds
+                        };
+                    }
+                } catch (err) {
+                    console.warn(`OSRM Routing Error (Attempt ${i + 1}/${retries}):`, err);
+                    await sleep(600); // Wait 600ms before retrying to respect rate limits
+                }
+            }
+            return null; // All retries failed
+        };
+
+        // --- CUSTOM COMPONENT: Auto-Searching Debounced Input ---
+        const AutoSearchInput = ({ placeholder, onSearch, role, focusColor }) => {
+            const [val, setVal] = useState('');
+            const [searching, setSearching] = useState(false);
+            const isMounted = useRef(true);
+
+            useEffect(() => {
+                return () => { isMounted.current = false; };
+            }, []);
+
+            useEffect(() => {
+                if (val.trim().length < 3) return;
+                
+                const timer = setTimeout(async () => {
+                    if (!isMounted.current) return;
+                    setSearching(true);
+                    
+                    const success = await onSearch(val, role);
+                    
+                    if (isMounted.current) {
+                        setSearching(false);
+                        if (success) setVal('');
+                    }
+                }, 1000);
+                
+                return () => clearTimeout(timer);
+            }, [val]);
+
+            const getFocusClass = () => {
+                if (focusColor === 'green') return 'focus:border-green-500 focus:ring-green-500';
+                if (focusColor === 'red') return 'focus:border-red-500 focus:ring-red-500';
+                return 'focus:border-amber-500 focus:ring-amber-500';
+            };
+
+            return (
+                <div className="relative flex gap-2 w-full" style={{ width: '100%', position: 'relative' }}>
+                    <input
+                        type="text"
+                        placeholder={placeholder}
+                        className={`fallback-input w-full text-sm px-3 py-2 border border-slate-200 rounded-lg focus:outline-none focus:ring-1 transition-all shadow-sm ${getFocusClass()}`}
+                        value={val}
+                        onChange={(e) => setVal(e.target.value)}
+                        disabled={searching}
+                    />
+                    <div className="absolute right-3 top-2.5" style={{ position: 'absolute', right: '0.75rem', top: '0.6rem' }}>
+                        {searching ? (
+                            <span className="text-[10px] uppercase font-bold text-blue-500 animate-pulse">Searching...</span>
+                        ) : (
+                            <Search size={16} className="text-slate-400"/>
+                        )}
+                    </div>
+                </div>
+            );
+        };
+
+        // --- MAIN COMPONENT ---
+        const RoutePlanner = () => {
+            // Graph State
+            const [nodes, setNodes] = useState([]);
+            const [edges, setEdges] = useState([]);
+            
+            // Route Sequence State
+            const [startNodeId, setStartNodeId] = useState(null);
+            const [endNodeId, setEndNodeId] = useState(null);
+            const [waypoints, setWaypoints] = useState([]); 
+            const [isAddingWaypoint, setIsAddingWaypoint] = useState(false);
+            
+            // Control State
+            const [algorithm, setAlgorithm] = useState('astar'); // dijkstra, astar
+            const [isComputing, setIsComputing] = useState(false);
+            const [computeStatus, setComputeStatus] = useState('');
+            const [errorMsg, setErrorMsg] = useState('');
+            
+            // Animation / Result State
+            const [visitedOrder, setVisitedOrder] = useState([]);
+            const [shortestPath, setShortestPath] = useState([]);
+            const [realRouteSegments, setRealRouteSegments] = useState([]); // Store real road coordinates
+            const [stepDetails, setStepDetails] = useState([]);
+            const [visibleVisitedIndex, setVisibleVisitedIndex] = useState(0);
+            const [visiblePathIndex, setVisiblePathIndex] = useState(0);
+            const [isAnimationDone, setIsAnimationDone] = useState(false);
+
+            const mapRef = useRef(null);
+            const markersLayerRef = useRef(null);
+            const edgesLayerRef = useRef(null);
+            const animationLayerRef = useRef(null);
+            
+            const stateRef = useRef({ nodes, edges, startNodeId, endNodeId, waypoints, isComputing });
+            
+            useEffect(() => {
+                stateRef.current = { nodes, edges, startNodeId, endNodeId, waypoints, isComputing };
+            }, [nodes, edges, startNodeId, endNodeId, waypoints, isComputing]);
+
+            // Initialize Map
+            useEffect(() => {
+                if (!mapRef.current) {
+                    mapRef.current = L.map('leaflet-map').setView([23.0225, 72.5714], 10); // Default to Ahmedabad
+                    
+                    L.tileLayer('https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png', {
+                        attribution: '&copy; OpenStreetMap contributors',
+                        maxZoom: 19
+                    }).addTo(mapRef.current);
+
+                    markersLayerRef.current = L.layerGroup().addTo(mapRef.current);
+                    edgesLayerRef.current = L.layerGroup().addTo(mapRef.current);
+                    animationLayerRef.current = L.layerGroup().addTo(mapRef.current);
+                }
+            }, []);
+
+            // --- INTERACTIONS & DATA BUILDING ---
+            const addNodeToGraph = (lat, lng, name, role = null) => {
+                const state = stateRef.current;
+                const newNodeId = Date.now().toString() + Math.random().toString(36).substring(2, 7);
+                const newNode = { id: newNodeId, lat, lng, name };
+                
+                let newEdges = [...state.edges];
+                
+                // Abstract visual graph generation
+                if (state.nodes.length > 0) {
+                    const distances = state.nodes.map(n => ({
+                        id: n.id,
+                        dist: calculateDistance(lat, lng, n.lat, n.lng)
+                    })).sort((a, b) => a.dist - b.dist);
+
+                    const neighborsToConnect = distances.slice(0, 4);
+                    neighborsToConnect.forEach(neighbor => {
+                        newEdges.push({
+                            id: `${newNodeId}-${neighbor.id}`,
+                            source: newNodeId,
+                            target: neighbor.id,
+                            distance: neighbor.dist
+                        });
+                    });
+                }
+
+                setEdges(newEdges);
+                setNodes(prev => [...prev, newNode]);
+
+                if (role === 'START') setStartNodeId(newNodeId);
+                else if (role === 'END') setEndNodeId(newNodeId);
+                else if (role === 'WAYPOINT') setWaypoints(wp => [...wp, newNodeId]);
+                
+                resetCalculations();
+                return newNode;
+            };
+
+            const removeNodeRole = (nodeId, role) => {
+                if (role === 'START') setStartNodeId(null);
+                if (role === 'END') setEndNodeId(null);
+                if (role === 'WAYPOINT') setWaypoints(wp => wp.filter(id => id !== nodeId));
+                resetCalculations();
+            };
+
+            const searchAndAddCity = async (query, role) => {
+                if (!query.trim()) return false;
+                
+                const result = await geocode(query);
+                if (result) {
+                    const { lat, lng, name } = result;
+                    if (mapRef.current) mapRef.current.setView([lat, lng], 9);
+                    addNodeToGraph(lat, lng, name, role);
+                    return true;
+                } else {
+                    setErrorMsg(`Could not find "${query}". Try adding country name.`);
+                    setTimeout(() => setErrorMsg(''), 4000);
+                    return false;
+                }
+            };
+
+            const resetCalculations = () => {
+                setVisitedOrder([]);
+                setShortestPath([]);
+                setRealRouteSegments([]);
+                setStepDetails([]);
+                setVisibleVisitedIndex(0);
+                setVisiblePathIndex(0);
+                setIsAnimationDone(false);
+                if (animationLayerRef.current) animationLayerRef.current.clearLayers();
+            };
+
+            const clearMap = () => {
+                setNodes([]);
+                setEdges([]);
+                setStartNodeId(null);
+                setEndNodeId(null);
+                setWaypoints([]);
+                resetCalculations();
+            };
+
+            // Render Graph Elements (Nodes & Edges) on Map
+            useEffect(() => {
+                if (!markersLayerRef.current || !edgesLayerRef.current) return;
+
+                markersLayerRef.current.clearLayers();
+                edgesLayerRef.current.clearLayers();
+
+                edges.forEach(edge => {
+                    const sourceNode = nodes.find(n => n.id === edge.source);
+                    const targetNode = nodes.find(n => n.id === edge.target);
+                    if (sourceNode && targetNode) {
+                        L.polyline([[sourceNode.lat, sourceNode.lng], [targetNode.lat, targetNode.lng]], {
+                            color: '#cbd5e1', weight: 2, opacity: 0.8, dashArray: '5, 5'
+                        }).addTo(edgesLayerRef.current);
+                    }
+                });
+
+                nodes.forEach(node => {
+                    let color = '#64748b'; 
+                    let radius = 6;
+                    let weight = 2;
+
+                    if (node.id === startNodeId) {
+                        color = '#22c55e'; 
+                        radius = 9; weight = 3;
+                    } else if (node.id === endNodeId) {
+                        color = '#ef4444'; 
+                        radius = 9; weight = 3;
+                    } else if (waypoints.includes(node.id)) {
+                        color = '#f59e0b'; 
+                        radius = 8; weight = 3;
+                    }
+
+                    const marker = L.circleMarker([node.lat, node.lng], {
+                        radius: radius, fillColor: 'white', fillOpacity: 1, color: color, weight: weight
+                    });
+
+                    marker.bindTooltip(node.name, { direction: 'top', offset: [0, -10], opacity: 0.8 });
+                    marker.addTo(markersLayerRef.current);
+                });
+            }, [nodes, edges, startNodeId, endNodeId, waypoints]);
+
+            // Render Animations
+            useEffect(() => {
+                if (!animationLayerRef.current) return;
+                animationLayerRef.current.clearLayers();
+
+                // Draw visited blue nodes
+                for (let i = 0; i < visibleVisitedIndex; i++) {
+                    const nodeId = visitedOrder[i];
+                    if (nodeId === startNodeId || nodeId === endNodeId || waypoints.includes(nodeId)) continue;
+                    const node = nodes.find(n => n.id === nodeId);
+                    if (node) {
+                        L.circleMarker([node.lat, node.lng], {
+                            radius: 7, fillColor: '#bae6fd', fillOpacity: 0.8, color: '#0ea5e9', weight: 2
+                        }).addTo(animationLayerRef.current);
+                    }
+                }
+
+                // Draw solid final path using Real Road Geometries
+                if (shortestPath.length > 0 && visiblePathIndex > 0 && realRouteSegments.length > 0) {
+                    for (let i = 0; i < visiblePathIndex; i++) {
+                        if (realRouteSegments[i]) {
+                            L.polyline(realRouteSegments[i], {
+                                color: algorithm === 'dijkstra' ? '#4f46e5' : '#059669',
+                                weight: 6, opacity: 0.9, lineCap: 'round', lineJoin: 'round'
+                            }).addTo(animationLayerRef.current);
+                        }
+                    }
+                }
+            }, [visibleVisitedIndex, visiblePathIndex, visitedOrder, shortestPath, realRouteSegments, nodes, algorithm, startNodeId, endNodeId, waypoints]);
+
+            // Reliable Animation Timing logic
+            useEffect(() => {
+                let timer;
+                // Phase 1: Animate Visited Nodes (Searching)
+                if (visibleVisitedIndex < visitedOrder.length) {
+                    timer = setTimeout(() => setVisibleVisitedIndex(prev => prev + 1), 15); 
+                } 
+                // Phase 2: Animate Final Route (Drawing)
+                else if (visiblePathIndex < shortestPath.length - 1) {
+                    timer = setTimeout(() => setVisiblePathIndex(prev => prev + 1), 150); 
+                } 
+                // Phase 3: Done
+                else if (shortestPath.length > 0 && !isAnimationDone) {
+                    setIsAnimationDone(true);
+                }
+                
+                return () => clearTimeout(timer);
+            }, [visibleVisitedIndex, visiblePathIndex, visitedOrder.length, shortestPath.length, isAnimationDone]);
+
+
+            // --- GRAPH ALGORITHMS ---
+
+            const buildAdjacencyList = () => {
+                const adjList = {};
+                nodes.forEach(n => adjList[n.id] = []);
+                edges.forEach(edge => {
+                    adjList[edge.source].push({ target: edge.target, weight: edge.distance });
+                    adjList[edge.target].push({ target: edge.source, weight: edge.distance });
+                });
+                return adjList;
+            };
+
+            const runSingleSearch = (startId, endId, adjList) => {
+                const startTime = performance.now();
+                const endNodeData = nodes.find(n => n.id === endId);
+
+                const distances = {};
+                const previous = {};
+                const fScores = {}; 
+                const visitedSet = new Set();
+                const visitedOrderArr = [];
+                
+                nodes.forEach(n => {
+                    distances[n.id] = Infinity; previous[n.id] = null; fScores[n.id] = Infinity;
+                });
+                distances[startId] = 0;
+                
+                const getHeuristic = (nodeId) => {
+                    if (algorithm === 'dijkstra') return 0;
+                    const node = nodes.find(n => n.id === nodeId);
+                    return calculateDistance(node.lat, node.lng, endNodeData.lat, endNodeData.lng);
+                };
+
+                fScores[startId] = getHeuristic(startId);
+                const pq = [{ id: startId, priority: fScores[startId] }];
+                let pathFound = false;
+
+                while (pq.length > 0) {
+                    pq.sort((a, b) => a.priority - b.priority);
+                    const current = pq.shift();
+                    const currentId = current.id;
+
+                    if (currentId === endId) {
+                        pathFound = true;
+                        break; 
+                    }
+
+                    if (visitedSet.has(currentId)) continue;
+                    visitedSet.add(currentId);
+                    if (currentId !== startId) visitedOrderArr.push(currentId);
+
+                    const neighbors = adjList[currentId] || [];
+                    for (let neighbor of neighbors) {
+                        if (visitedSet.has(neighbor.target)) continue;
+
+                        const tentativeDistance = distances[currentId] + neighbor.weight;
+                        if (tentativeDistance < distances[neighbor.target]) {
+                            distances[neighbor.target] = tentativeDistance;
+                            previous[neighbor.target] = currentId;
+                            
+                            const fScore = tentativeDistance + getHeuristic(neighbor.target);
+                            fScores[neighbor.target] = fScore;
+                            
+                            const existingIdx = pq.findIndex(n => n.id === neighbor.target);
+                            if (existingIdx !== -1) pq[existingIdx].priority = fScore;
+                            else pq.push({ id: neighbor.target, priority: fScore });
+                        }
+                    }
+                }
+
+                const executionTime = performance.now() - startTime;
+                if (!pathFound) return { pathFound: false };
+
+                const finalPath = [];
+                let curr = endId;
+                while (curr !== null) {
+                    finalPath.unshift(curr);
+                    curr = previous[curr];
+                }
+
+                return { pathFound: true, path: finalPath, visited: visitedOrderArr, executionTime, distance: distances[endId] };
+            };
+
+            const runSearch = async () => {
+                if (!startNodeId || !endNodeId) {
+                    setErrorMsg("Please select both a Start and End point.");
+                    setTimeout(() => setErrorMsg(''), 3000);
+                    return;
+                }
+
+                setIsComputing(true);
+                setComputeStatus('Analyzing logical graph...');
+                resetCalculations();
+                await sleep(50); 
+
+                const adjList = buildAdjacencyList();
+                const routeSequence = [startNodeId, ...waypoints, endNodeId];
+                
+                let fullVisited = [];
+                let fullPath = [];
+                let totalExecTime = 0;
+                let abstractTotalDist = 0;
+                
+                // 1. Solve abstract graph logic
+                for (let i = 0; i < routeSequence.length - 1; i++) {
+                    const currentStart = routeSequence[i];
+                    const currentEnd = routeSequence[i+1];
+                    
+                    const res = runSingleSearch(currentStart, currentEnd, adjList);
+                    
+                    if (!res.pathFound) {
+                        const sNode = nodes.find(n => n.id === currentStart)?.name;
+                        const eNode = nodes.find(n => n.id === currentEnd)?.name;
+                        setErrorMsg(`No path found between ${sNode} and ${eNode}. Check road network.`);
+                        setTimeout(() => setErrorMsg(''), 5000);
+                        setIsComputing(false);
+                        return;
+                    }
+                    
+                    fullVisited = fullVisited.concat(res.visited);
+                    if (fullPath.length === 0) fullPath = res.path;
+                    else fullPath = fullPath.concat(res.path.slice(1)); 
+                    
+                    totalExecTime += res.executionTime;
+                    abstractTotalDist += res.distance;
+                }
+
+                setComputeStatus('Tracing real roads...');
+
+                // 2. Fetch Real Road Data for the optimized path safely
+                const fetchedSegments = [];
+                const steps = [];
+
+                for (let i = 0; i < fullPath.length - 1; i++) {
+                    const fromNode = nodes.find(n => n.id === fullPath[i]);
+                    const toNode = nodes.find(n => n.id === fullPath[i+1]);
+                    
+                    const distRatio = abstractTotalDist > 0 ? calculateDistance(fromNode.lat, fromNode.lng, toNode.lat, toNode.lng) / abstractTotalDist : 0;
+                    const stepAlgoTime = distRatio * totalExecTime;
+
+                    const realRoute = await fetchRealRoute(fromNode, toNode);
+
+                    if (realRoute) {
+                        fetchedSegments.push(realRoute.coordinates);
+                        steps.push({
+                            from: fromNode.name,
+                            to: toNode.name,
+                            rawDistance: realRoute.distance,
+                            distance: `${realRoute.distance.toFixed(1)} km`,
+                            algoTime: stepAlgoTime,
+                            driveTime: realRoute.duration > 60 ? `${Math.round(realRoute.duration / 60)} min` : '< 1 min'
+                        });
+                    } else {
+                        // Warn user visually if API is struggling
+                        setErrorMsg("Real road server is busy. Drawing backup straight line.");
+                        setTimeout(() => setErrorMsg(''), 5000);
+                        
+                        // Fallback to straight line
+                        const straightDist = calculateDistance(fromNode.lat, fromNode.lng, toNode.lat, toNode.lng);
+                        fetchedSegments.push([[fromNode.lat, fromNode.lng], [toNode.lat, toNode.lng]]);
+                        steps.push({
+                            from: fromNode.name,
+                            to: toNode.name,
+                            rawDistance: straightDist,
+                            distance: `${straightDist.toFixed(1)} km (Line)`,
+                            algoTime: stepAlgoTime,
+                            driveTime: '--'
+                        });
+                    }
+                    // Wait a moment between requests to avoid getting IP temporarily banned by public OSRM
+                    await sleep(300); 
+                }
+
+                setVisitedOrder(fullVisited);
+                setShortestPath(fullPath);
+                setRealRouteSegments(fetchedSegments);
+                setStepDetails(steps);
+
+                setIsComputing(false);
+                setComputeStatus('');
+            };
+
+            const animatedStats = useMemo(() => {
+                if (shortestPath.length === 0 || visiblePathIndex === 0) return { dist: 0, time: 0 };
+                const currentDist = stepDetails.slice(0, visiblePathIndex).reduce((acc, step) => acc + step.rawDistance, 0);
+                const currentTime = stepDetails.slice(0, visiblePathIndex).reduce((acc, step) => acc + (step.algoTime || 0), 0);
+                return { dist: currentDist, time: currentTime };
+            }, [visiblePathIndex, stepDetails, shortestPath.length]);
+
+            // Helper variables for UI rendering
+            const startNodeData = nodes.find(n => n.id === startNodeId);
+            const endNodeData = nodes.find(n => n.id === endNodeId);
+            const waypointNodeData = waypoints.map(id => nodes.find(n => n.id === id)).filter(Boolean);
+
+            return (
+                <div className="min-h-screen p-4 lg:p-6 flex flex-col" style={{ flex: 1, display: 'flex', flexDirection: 'column' }}>
+                    <div className="max-w-[1400px] w-full mx-auto space-y-6 flex-1 flex flex-col" style={{ flex: 1, display: 'flex', flexDirection: 'column' }}>
+                        
+                        {/* HEADER */}
+                        <div className="fallback-panel flex flex-col md:flex-row justify-between items-center gap-4 bg-white rounded-2xl shadow-sm border border-slate-200">
+                            <div>
+                                <h1 className="text-2xl font-extrabold text-slate-800 flex items-center gap-3">
+                                    <MapIcon className="text-blue-600" size={28}/>
+                                    Map Route Planner
+                                </h1>
+                                <p className="text-sm text-slate-500 mt-1 font-medium">Search cities, build networks, and analyze graph traversal in real-time.</p>
+                            </div>
+                            
+                            <div className="flex items-center gap-3 bg-slate-100 p-1.5 rounded-xl" style={{ background: '#f1f5f9', padding: '0.5rem', borderRadius: '0.75rem', display: 'flex', gap: '0.5rem' }}>
+                                <button 
+                                    onClick={() => setAlgorithm('dijkstra')}
+                                    className={`fallback-button py-2 px-4 rounded-lg text-sm font-bold transition-all ${algorithm === 'dijkstra' ? 'bg-indigo-600 text-white shadow-md' : 'bg-transparent text-slate-500 hover:text-indigo-600'}`}
+                                    style={algorithm === 'dijkstra' ? { background: '#4f46e5', color: 'white', border: 'none' } : { border: 'none', background: 'transparent' }}
+                                >
+                                    Dijkstra
+                                </button>
+                                <button 
+                                    onClick={() => setAlgorithm('astar')}
+                                    className={`fallback-button py-2 px-4 rounded-lg text-sm font-bold transition-all ${algorithm === 'astar' ? 'bg-emerald-600 text-white shadow-md' : 'bg-transparent text-slate-500 hover:text-emerald-600'}`}
+                                    style={algorithm === 'astar' ? { background: '#059669', color: 'white', border: 'none' } : { border: 'none', background: 'transparent' }}
+                                >
+                                    A* Search
+                                </button>
+                            </div>
+                        </div>
+
+                        {/* MAIN 3-COLUMN LAYOUT */}
+                        <div className="fallback-grid grid grid-cols-1 lg:grid-cols-4 gap-6 flex-1 min-h-[600px]">
+                            
+                            {/* LEFT PANEL: SEARCH & CONTROLS */}
+                            <div className="fallback-col-1 lg:col-span-1 space-y-6 flex flex-col h-full">
+                                
+                                {/* Search Inputs & Builder Panel */}
+                                <div className="fallback-panel bg-white rounded-2xl shadow-sm border border-slate-200">
+                                    <h2 className="text-xs font-bold text-slate-400 uppercase tracking-wider mb-4 flex items-center gap-2" style={{ marginBottom: '1rem', display: 'flex', alignItems: 'center', gap: '0.5rem', fontSize: '0.8rem', color: '#94a3b8' }}>
+                                        <Search size={16}/> Build Your Route
+                                    </h2>
+                                    
+                                    <div className="space-y-3" style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
+                                        
+                                        {/* Dynamic Start Input */}
+                                        {startNodeData ? (
+                                            <div className="flex items-center justify-between p-2.5 bg-green-50 border border-green-200 rounded-lg shadow-sm" style={{ display: 'flex', justifyContent: 'space-between', padding: '0.625rem', background: '#f0fdf4', border: '1px solid #bbf7d0', borderRadius: '0.5rem' }}>
+                                                <div className="flex items-center gap-3" style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', overflow: 'hidden' }}>
+                                                    <div className="w-3 h-3 rounded-full bg-green-500 shrink-0" style={{ width: '0.75rem', height: '0.75rem', background: '#22c55e', borderRadius: '50%', flexShrink: 0 }}></div>
+                                                    <span className="text-sm font-bold text-green-800 truncate" style={{ fontSize: '0.875rem', fontWeight: 'bold', color: '#166534', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{startNodeData.name}</span>
+                                                </div>
+                                                <button onClick={() => removeNodeRole(startNodeData.id, 'START')} className="text-green-600 hover:text-green-800 transition-colors shrink-0" style={{ color: '#16a34a', background: 'none', border: 'none', cursor: 'pointer' }}><XIcon size={18}/></button>
+                                            </div>
+                                        ) : (
+                                            <AutoSearchInput placeholder="Start City (e.g. Ahmedabad)" onSearch={searchAndAddCity} role="START" focusColor="green" />
+                                        )}
+
+                                        {/* Dynamic Unlimited Waypoints */}
+                                        {waypointNodeData.map((wp, index) => (
+                                            <div key={wp.id} className="flex items-center justify-between p-2.5 bg-amber-50 border border-amber-200 rounded-lg shadow-sm" style={{ display: 'flex', justifyContent: 'space-between', padding: '0.625rem', background: '#fffbeb', border: '1px solid #fde68a', borderRadius: '0.5rem' }}>
+                                                <div className="flex items-center gap-3" style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', overflow: 'hidden' }}>
+                                                    <div className="w-3 h-3 rounded-full bg-amber-500 shrink-0" style={{ width: '0.75rem', height: '0.75rem', background: '#f59e0b', borderRadius: '50%', flexShrink: 0 }}></div>
+                                                    <span className="text-sm font-bold text-amber-800 truncate" style={{ fontSize: '0.875rem', fontWeight: 'bold', color: '#92400e', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{wp.name}</span>
+                                                </div>
+                                                <button onClick={() => removeNodeRole(wp.id, 'WAYPOINT')} className="text-amber-600 hover:text-amber-800 transition-colors shrink-0" style={{ color: '#d97706', background: 'none', border: 'none', cursor: 'pointer' }}><XIcon size={18}/></button>
+                                            </div>
+                                        ))}
+
+                                        {/* MANUAL ADDITION FOR WAYPOINTS */}
+                                        {isAddingWaypoint ? (
+                                            <div className="flex gap-2 items-center" style={{ display: 'flex', gap: '0.5rem', alignItems: 'center' }}>
+                                                <div style={{ flex: 1 }}>
+                                                    <AutoSearchInput 
+                                                        placeholder="Add Waypoint..." 
+                                                        onSearch={async (val, role) => {
+                                                            const success = await searchAndAddCity(val, role);
+                                                            if (success) setIsAddingWaypoint(false); 
+                                                            return success;
+                                                        }} 
+                                                        role="WAYPOINT" 
+                                                        focusColor="amber" 
+                                                    />
+                                                </div>
+                                                <button onClick={() => setIsAddingWaypoint(false)} className="text-slate-400 hover:text-slate-600 p-2" style={{ background: 'transparent', border: 'none', cursor: 'pointer' }}>
+                                                    <XIcon size={18}/>
+                                                </button>
+                                            </div>
+                                        ) : (
+                                            <button 
+                                                onClick={() => setIsAddingWaypoint(true)} 
+                                                className="w-full flex items-center justify-center gap-2 py-2 border-2 border-dashed border-slate-200 hover:border-amber-300 hover:bg-amber-50 text-slate-500 hover:text-amber-600 rounded-lg text-sm font-bold transition-all"
+                                                style={{ width: '100%', display: 'flex', justifyContent: 'center', alignItems: 'center', gap: '0.5rem', padding: '0.5rem', border: '2px dashed #e2e8f0', borderRadius: '0.5rem', background: 'transparent', cursor: 'pointer', fontSize: '0.875rem', fontWeight: 'bold', color: '#64748b' }}
+                                            >
+                                                <PlusIcon size={16}/> Add Waypoint
+                                            </button>
+                                        )}
+
+                                        {/* Dynamic Destination Input */}
+                                        {endNodeData ? (
+                                            <div className="flex items-center justify-between p-2.5 bg-red-50 border border-red-200 rounded-lg shadow-sm" style={{ display: 'flex', justifyContent: 'space-between', padding: '0.625rem', background: '#fef2f2', border: '1px solid #fecaca', borderRadius: '0.5rem' }}>
+                                                <div className="flex items-center gap-3" style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', overflow: 'hidden' }}>
+                                                    <div className="w-3 h-3 rounded-full bg-red-500 shrink-0" style={{ width: '0.75rem', height: '0.75rem', background: '#ef4444', borderRadius: '50%', flexShrink: 0 }}></div>
+                                                    <span className="text-sm font-bold text-red-800 truncate" style={{ fontSize: '0.875rem', fontWeight: 'bold', color: '#991b1b', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{endNodeData.name}</span>
+                                                </div>
+                                                <button onClick={() => removeNodeRole(endNodeData.id, 'END')} className="text-red-600 hover:text-red-800 transition-colors shrink-0" style={{ color: '#dc2626', background: 'none', border: 'none', cursor: 'pointer' }}><XIcon size={18}/></button>
+                                            </div>
+                                        ) : (
+                                            <AutoSearchInput placeholder="Destination City (e.g. Surat)" onSearch={searchAndAddCity} role="END" focusColor="red" />
+                                        )}
+
+                                    </div>
+                                    
+                                    {/* Inline Error Message */}
+                                    {errorMsg && (
+                                        <div className="mt-4 text-xs font-bold text-red-600 bg-red-50 p-3 rounded-lg flex items-center gap-2 border border-red-100 animate-slide-in" style={{ padding: '0.75rem', background: '#fef2f2', color: '#dc2626', borderRadius: '0.5rem', marginTop: '1rem', display: 'flex', gap: '0.5rem' }}>
+                                            <AlertCircle size={14} className="shrink-0"/> {errorMsg}
+                                        </div>
+                                    )}
+
+                                    {/* --- FIND ROUTE BUTTON --- */}
+                                    <div className="flex gap-2 mt-4 pt-4 border-t border-slate-100" style={{ display: 'flex', gap: '0.5rem', marginTop: '1rem', paddingTop: '1rem', borderTop: '1px solid #f1f5f9' }}>
+                                        <button
+                                            onClick={runSearch}
+                                            disabled={isComputing || !startNodeId || !endNodeId}
+                                            className={`fallback-button flex-1 py-3 px-4 font-bold text-white shadow-md transition-all active:scale-95 flex items-center justify-center gap-2
+                                                ${isComputing || !startNodeId || !endNodeId ? 'bg-slate-300 cursor-not-allowed shadow-none' : 'bg-slate-800 hover:bg-slate-900'}`}
+                                            style={{ flex: 1, padding: '0.75rem', background: (isComputing || !startNodeId || !endNodeId) ? '#cbd5e1' : '#1e293b', color: 'white', display: 'flex', justifyContent: 'center', alignItems: 'center', gap: '0.5rem', border: 'none', borderRadius: '0.5rem' }}
+                                        >
+                                            {isComputing ? computeStatus : <><Play size={18} className="fill-white" /> Find Route</>}
+                                        </button>
+                                        <button onClick={clearMap} className="fallback-button px-4 border-2 border-slate-200 hover:border-slate-300 hover:bg-slate-50 text-slate-600 transition-colors" title="Clear Map" style={{ borderRadius: '0.5rem' }}>
+                                            <RotateCcw size={20} />
+                                        </button>
+                                    </div>
+                                </div>
+
+                                {/* DYNAMIC ALGORITHM RECOMMENDATION BANNER */}
+                                {startNodeData && endNodeData && (
+                                    <div className="bg-gradient-to-r from-blue-50 to-indigo-50 border border-indigo-100 rounded-xl p-4 shadow-sm animate-slide-in" style={{ padding: '1rem', background: '#eef2ff', border: '1px solid #e0e7ff', borderRadius: '0.75rem', display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
+                                        <h3 className="text-xs font-bold text-indigo-800 uppercase flex items-center gap-2" style={{ fontSize: '0.75rem', fontWeight: 'bold', color: '#3730a3', textTransform: 'uppercase', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                                            <Sparkles size={16} className="text-indigo-600"/> Best Choice Analysis
+                                        </h3>
+                                        <p className="text-xs text-indigo-900 leading-relaxed" style={{ fontSize: '0.75rem', color: '#312e81', lineHeight: '1.5' }}>
+                                            For your route from <b>{startNodeData.name}</b> to <b>{endNodeData.name}</b>, <b>A* Search is recommended.</b> <br/><br/>
+                                            It uses geographic distance (Haversine Formula) to steer towards the destination, evaluating far fewer intersections than Dijkstra.
+                                        </p>
+                                    </div>
+                                )}
+
+                            </div>
+
+                            {/* MIDDLE PANEL: THE MAP */}
+                            <div className="fallback-col-2 lg:col-span-2 flex flex-col">
+                                <div className="fallback-map-wrapper bg-white rounded-2xl shadow-sm">
+                                    <div className="absolute top-6 left-1/2 transform -translate-x-1/2 z-[1000] pointer-events-none" style={{ position: 'absolute', top: '1.5rem', left: '50%', transform: 'translateX(-50%)', zIndex: 1000 }}>
+                                        <div className="bg-white/95 backdrop-blur shadow-md px-4 py-2 rounded-full text-sm font-bold border border-slate-100 flex items-center gap-2 transition-colors" style={{ background: 'rgba(255,255,255,0.95)', padding: '0.5rem 1rem', borderRadius: '9999px', boxShadow: '0 4px 6px -1px rgba(0, 0, 0, 0.1)', display: 'flex', alignItems: 'center', gap: '0.5rem', border: '1px solid #e2e8f0', fontSize: '0.875rem', fontWeight: 'bold' }}>
+                                            
+                                            {/* Simplified Map Status Indicator */}
+                                            {!isComputing && shortestPath.length === 0 && <><MapIcon size={16} className="text-slate-500" style={{ color: '#64748b' }}/> <span className="text-slate-700">Search cities to build route</span></>}
+                                            {isComputing && <><Clock size={16} className="text-amber-500 animate-spin-slow" style={{ color: '#f59e0b' }}/> <span className="text-slate-700">{computeStatus}</span></>}
+                                            {!isComputing && !isAnimationDone && shortestPath.length > 0 && <><Route size={16} className="text-blue-500" style={{ color: '#3b82f6' }}/> <span className="text-slate-700">Drawing Final Route...</span></>}
+                                            {isAnimationDone && <><Route size={16} className={algorithm === 'astar' ? "text-emerald-500" : "text-indigo-500"} style={{ color: algorithm === 'astar' ? '#10b981' : '#6366f1' }}/> <span className="text-slate-700">Optimal Route Found!</span></>}
+                                        
+                                        </div>
+                                    </div>
+                                    <div id="leaflet-map" style={{ height: '100%', width: '100%', position: 'absolute', inset: 0, zIndex: 0, cursor: 'grab' }}></div>
+                                </div>
+                            </div>
+
+                            {/* RIGHT PANEL: DETAILS & STATS */}
+                            <div className="fallback-col-1 fallback-panel lg:col-span-1 bg-white rounded-2xl shadow-sm border border-slate-200 flex flex-col h-[500px] lg:h-auto overflow-hidden" style={{ padding: 0, display: 'flex', flexDirection: 'column' }}>
+                                <div className="grid grid-cols-2 gap-4 p-5 border-b border-slate-100 bg-slate-50/50" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1rem', padding: '1.25rem', background: '#f8fafc', borderBottom: '1px solid #e2e8f0' }}>
+                                    <div className={`bg-white p-3 rounded-xl border shadow-sm transition-colors ${isAnimationDone ? (algorithm === 'astar' ? 'border-emerald-200 bg-emerald-50' : 'border-indigo-200 bg-indigo-50') : 'border-slate-200'}`} style={{ background: 'white', padding: '0.75rem', borderRadius: '0.75rem', border: '1px solid #e2e8f0' }}>
+                                        <div className="flex items-center gap-2 text-slate-500 text-[10px] font-bold uppercase mb-1" style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', fontSize: '0.65rem', fontWeight: 'bold', color: '#64748b', textTransform: 'uppercase', marginBottom: '0.25rem' }}>
+                                            <TrendingUp size={14} /> Total Distance
+                                        </div>
+                                        <div className={`text-xl font-black ${algorithm === 'astar' ? 'text-emerald-600' : 'text-indigo-600'}`} style={{ fontSize: '1.25rem', fontWeight: '900', color: algorithm === 'astar' ? '#059669' : '#4f46e5' }}>
+                                            {shortestPath.length > 0 ? `${animatedStats.dist.toFixed(1)} km` : '--'}
+                                        </div>
+                                    </div>
+                                    <div className="bg-white p-3 rounded-xl border border-slate-200 shadow-sm" style={{ background: 'white', padding: '0.75rem', borderRadius: '0.75rem', border: '1px solid #e2e8f0' }}>
+                                        <div className="flex items-center gap-2 text-slate-500 text-[10px] font-bold uppercase mb-1" style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', fontSize: '0.65rem', fontWeight: 'bold', color: '#64748b', textTransform: 'uppercase', marginBottom: '0.25rem' }}>
+                                            <Clock size={14} /> Graph Exec Time
+                                        </div>
+                                        <div className="text-xl font-bold text-slate-800" style={{ fontSize: '1.25rem', fontWeight: 'bold', color: '#1e293b' }}>
+                                            {shortestPath.length > 0 ? `${animatedStats.time.toFixed(2)} ms` : '--'}
+                                        </div>
+                                    </div>
+                                    <div className="col-span-2 flex items-center gap-2 text-xs font-medium text-slate-500" style={{ gridColumn: 'span 2', display: 'flex', alignItems: 'center', gap: '0.5rem', fontSize: '0.75rem', color: '#64748b' }}>
+                                        <span className={`w-2 h-2 rounded-full transition-colors duration-500 ${isAnimationDone ? 'bg-green-500 shadow-[0_0_8px_#22c55e]' : 'bg-slate-300'}`} style={{ width: '8px', height: '8px', borderRadius: '50%', background: isAnimationDone ? '#22c55e' : '#cbd5e1' }}></span>
+                                        Status: {shortestPath.length === 0 ? "Awaiting Search" : isAnimationDone ? `Completed using ${algorithm === 'astar' ? 'A*' : 'Dijkstra'}` : "Animating Route..."}
+                                    </div>
+                                </div>
+                                
+                                <div className="p-4 flex-1 flex flex-col min-h-0" style={{ padding: '1rem', flex: 1, display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
+                                    <h3 className="text-xs font-bold text-slate-400 uppercase tracking-wider mb-3 flex items-center gap-2" style={{ fontSize: '0.75rem', fontWeight: 'bold', color: '#94a3b8', textTransform: 'uppercase', marginBottom: '0.75rem', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                                        <ListIcon size={16}/> Route Details
+                                    </h3>
+
+                                    {stepDetails.length === 0 ? (
+                                        <div className="flex-1 flex flex-col items-center justify-center text-slate-300 opacity-80 space-y-3" style={{ flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', color: '#cbd5e1' }}>
+                                            <div className="w-12 h-12 bg-slate-50 rounded-full flex items-center justify-center" style={{ width: '3rem', height: '3rem', background: '#f8fafc', borderRadius: '50%', display: 'flex', alignItems: 'center', justifyContent: 'center', marginBottom: '0.5rem' }}><Navigation size={24}/></div>
+                                            <p className="text-sm font-medium" style={{ fontSize: '0.875rem' }}>Path details will appear here</p>
+                                        </div>
+                                    ) : (
+                                        <div className="flex-1 overflow-y-auto custom-scrollbar space-y-2 pr-2" style={{ flex: 1, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
+                                            {stepDetails.map((step, idx) => (
+                                                idx < visiblePathIndex && (
+                                                <div key={idx} className="flex items-center justify-between bg-white p-3 rounded-lg border border-slate-100 hover:border-slate-300 transition-colors animate-slide-in shadow-sm" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '0.75rem', border: '1px solid #e2e8f0', borderRadius: '0.5rem' }}>
+                                                    <div className="flex items-center gap-3" style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
+                                                        <span className={`font-bold w-6 h-6 flex items-center justify-center rounded-full text-[10px] text-white ${algorithm === 'astar' ? 'bg-emerald-500' : 'bg-indigo-500'}`} style={{ width: '1.5rem', height: '1.5rem', display: 'flex', alignItems: 'center', justifyContent: 'center', borderRadius: '50%', color: 'white', fontSize: '0.6rem', fontWeight: 'bold', background: algorithm === 'astar' ? '#10b981' : '#6366f1' }}>
+                                                            {idx + 1}
+                                                        </span>
+                                                        <div className="flex flex-col max-w-[130px] lg:max-w-[110px]" style={{ display: 'flex', flexDirection: 'column' }}>
+                                                            <div className="text-xs font-bold text-slate-700 truncate" title={step.from} style={{ fontSize: '0.75rem', fontWeight: 'bold', color: '#334155', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{step.from}</div>
+                                                            <div className="text-slate-300 text-[10px] ml-1" style={{ color: '#cbd5e1', fontSize: '0.6rem', marginLeft: '0.25rem' }}>↓</div>
+                                                            <div className={`text-xs font-bold truncate ${algorithm === 'astar' ? 'text-emerald-600' : 'text-indigo-600'}`} title={step.to} style={{ fontSize: '0.75rem', fontWeight: 'bold', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', color: algorithm === 'astar' ? '#059669' : '#4f46e5' }}>{step.to}</div>
+                                                        </div>
+                                                    </div>
+                                                    <div className="flex flex-col items-end gap-1" style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: '0.25rem', flexShrink: 0 }}>
+                                                        <span className="font-mono font-bold text-slate-500 text-xs" style={{ fontFamily: 'monospace', fontWeight: 'bold', color: '#64748b', fontSize: '0.75rem' }}>{step.distance}</span>
+                                                        <span className="text-[10px] font-bold text-slate-500 bg-slate-100 px-1.5 py-0.5 rounded border border-slate-200" style={{ fontSize: '0.6rem', color: '#64748b', background: '#f1f5f9', padding: '0.125rem 0.375rem', borderRadius: '0.25rem', border: '1px solid #e2e8f0', display: 'flex', alignItems: 'center' }}>
+                                                            🚗 {step.driveTime}
+                                                        </span>
+                                                        <span className="text-[10px] font-medium text-slate-400" style={{ fontSize: '0.6rem', color: '#94a3b8', display: 'flex', alignItems: 'center' }}>
+                                                            ⚡ {step.algoTime.toFixed(2)} ms
+                                                        </span>
+                                                    </div>
+                                                </div>
+                                                )
+                                            ))}
+                                        </div>
+                                    )}
+                                </div>
+                            </div>
+
+                        </div>
+                    </div>
+                </div>
+            );
+        };
+
+        const root = ReactDOM.createRoot(document.getElementById('root'));
+        root.render(<RoutePlanner />);
+    </script>
+</body>
+</html>
